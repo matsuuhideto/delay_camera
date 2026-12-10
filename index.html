@@ -1,0 +1,401 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="遅延カメラ">
+<meta name="theme-color" content="#000000">
+<title>遅延カメラ</title>
+<meta name="description" content="タブレットのカメラ映像を指定秒数だけ遅らせて表示します。録画・保存はしません。">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" type="image/png" sizes="192x192" href="icons/icon-192.png">
+<link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
+<style>
+/* VOICE: 道具。静かで、撮影の邪魔をしない
+   IDEA: 体育館やスタジオに置く「遅延ミラー」
+   PICTURE: 画面いっぱいの遅延映像そのもの
+   COLOUR and TYPE: 黒地、白文字、アクセントは琥珀色1色。システム書体
+   LAYOUT: 映像全面、左上に遅延秒数、下に操作バー（タップで表示/非表示） */
+:root{--panel:rgba(14,16,20,.84);--ink:#f3f5f7;--mute:#a3acb6;--acc:#ffb020;--line:rgba(255,255,255,.14)}
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent;min-width:0}
+html,body{margin:0;height:100%;background:#000;color:var(--ink);font:16px/1.5 -apple-system,BlinkMacSystemFont,"Hiragino Sans","Noto Sans JP",sans-serif;overflow:hidden;-webkit-user-select:none;user-select:none;touch-action:manipulation}
+button,select{font:inherit;color:inherit}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+
+<style>
+#stage{position:fixed;inset:0;width:100%;height:100%;object-fit:contain;background:#000;display:block}
+#stage.mirror,#live.mirror{transform:scaleX(-1)}
+#live{position:fixed;left:0;top:0;width:2px;height:2px;opacity:0;pointer-events:none;object-fit:cover;background:#111}
+#live.pip{opacity:1;width:24vw;max-width:300px;height:auto;left:auto;right:calc(14px + env(safe-area-inset-right));top:calc(14px + env(safe-area-inset-top));border-radius:12px;border:2px solid var(--line);box-shadow:0 8px 24px rgba(0,0,0,.5)}
+#pipLabel{position:fixed;right:calc(22px + env(safe-area-inset-right));top:calc(20px + env(safe-area-inset-top));font-size:13px;background:#e5484d;color:#fff;padding:1px 8px;border-radius:6px;z-index:2}
+#hud{position:fixed;left:calc(14px + env(safe-area-inset-left));top:calc(14px + env(safe-area-inset-top));display:flex;flex-direction:column;gap:6px;pointer-events:none}
+.badge{display:flex;align-items:baseline;gap:6px;background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:6px 14px;-webkit-backdrop-filter:blur(10px);backdrop-filter:blur(10px)}
+.badge b{font-size:34px;line-height:1.1;color:var(--acc);font-variant-numeric:tabular-nums}
+.badge small{font-size:15px;color:var(--ink)}
+#wait{position:fixed;inset:0;display:grid;place-content:center;text-align:center;gap:10px;pointer-events:none}
+#wait .wt{font-size:20px;color:var(--mute)}
+#wait .wn{font-size:52px;font-weight:700;font-variant-numeric:tabular-nums;line-height:1.05}
+#wait .bar{width:min(60vw,420px);height:8px;border-radius:4px;background:rgba(255,255,255,.15);overflow:hidden;margin:6px auto 0}
+#wait .bar i{display:block;height:100%;width:0;background:var(--acc)}
+#pausedTag{position:fixed;left:50%;top:calc(18px + env(safe-area-inset-top));transform:translateX(-50%);background:var(--acc);color:#111;font-weight:700;padding:6px 16px;border-radius:999px;pointer-events:none}
+[hidden]{display:none!important}
+</style>
+<canvas id="stage" aria-label="遅延映像"></canvas>
+<video id="live" playsinline muted autoplay></video>
+<div id="pipLabel" hidden>ライブ</div>
+<div id="hud"><div class="badge"><b id="dval">5.0</b><small>秒遅れ</small></div></div>
+<div id="wait" hidden><div class="wt">映像をためています</div><div class="wn" id="wn">あと 0.0 秒</div><div class="bar"><i id="wbar"></i></div></div>
+<div id="pausedTag" hidden>一時停止中</div>
+
+<style>
+#ctl{position:fixed;left:0;right:0;bottom:0;padding:12px max(14px,env(safe-area-inset-right)) calc(12px + env(safe-area-inset-bottom)) max(14px,env(safe-area-inset-left));background:linear-gradient(to top,rgba(0,0,0,.85),rgba(0,0,0,.55) 70%,transparent);display:flex;flex-direction:column;gap:10px;transition:opacity .25s,transform .25s}
+#ctl.hide{opacity:0;transform:translateY(20px);pointer-events:none}
+.row{display:flex;align-items:center;gap:10px;flex-wrap:wrap;max-width:1100px;width:100%;margin:0 auto}
+.rb{width:52px;height:52px;flex:none;border-radius:50%;border:1px solid var(--line);background:var(--panel);font-size:26px;line-height:1}
+input[type=range]{flex:1;height:52px;-webkit-appearance:none;appearance:none;background:transparent}
+input[type=range]::-webkit-slider-runnable-track{height:8px;border-radius:4px;background:rgba(255,255,255,.22)}
+input[type=range]::-webkit-slider-thumb{-webkit-appearance:none;width:34px;height:34px;border-radius:50%;background:var(--acc);margin-top:-13px;border:3px solid #111}
+input[type=range]::-moz-range-track{height:8px;border-radius:4px;background:rgba(255,255,255,.22)}
+input[type=range]::-moz-range-thumb{width:30px;height:30px;border-radius:50%;background:var(--acc);border:3px solid #111}
+.presets button,.tools button,.tools select{min-height:46px;padding:0 16px;border-radius:10px;border:1px solid var(--line);background:var(--panel);font-size:16px}
+.presets button{min-width:58px;font-variant-numeric:tabular-nums}
+.presets button.on{background:var(--acc);color:#111;border-color:var(--acc);font-weight:700}
+.tools button[aria-pressed=true]{border-color:var(--acc);color:var(--acc)}
+.tools .sp{flex:1}
+.stats{font-size:13px;color:var(--mute);max-width:1100px;width:100%;margin:0 auto;font-variant-numeric:tabular-nums}
+button:focus-visible,select:focus-visible,input:focus-visible{outline:3px solid var(--acc);outline-offset:2px}
+</style>
+<div id="ctl">
+  <div class="row">
+    <button class="rb" id="minus" aria-label="遅延を減らす">−</button>
+    <input id="slider" type="range" min="0.5" max="60" step="0.5" aria-label="遅延秒数">
+    <button class="rb" id="plus" aria-label="遅延を増やす">＋</button>
+  </div>
+  <div class="row presets" id="presets"></div>
+  <div class="row tools">
+    <button id="bPause" aria-pressed="false">一時停止</button>
+    <button id="bFlip">カメラ切替</button>
+    <button id="bMirror" aria-pressed="false">左右反転</button>
+    <button id="bPip" aria-pressed="false">ライブ小窓</button>
+    <select id="selRes" aria-label="解像度"><option value="720">720p</option><option value="1080">1080p</option></select>
+    <span class="sp"></span>
+    <button id="bFs">全画面</button>
+  </div>
+  <div class="stats" id="stats">停止中</div>
+</div>
+
+<style>
+#start{position:fixed;inset:0;display:grid;place-items:center;background:radial-gradient(120% 90% at 30% 20%,#1b2230,#000 70%);padding:24px}
+#start .card{max-width:520px;text-align:left}
+#start h1{font-size:44px;line-height:1.05;margin:0 0 12px}
+#start h1 span{color:var(--acc)}
+#start p{color:var(--mute);margin:0 0 18px}
+.go{min-height:60px;padding:0 32px;border:0;border-radius:14px;background:var(--acc);color:#111;font-size:20px;font-weight:700}
+.err{color:#ff8a8a!important;white-space:pre-line}
+.note{font-size:13px}
+</style>
+<div id="start">
+  <div class="card">
+    <h1>遅延<span>カメラ</span></h1>
+    <p>タブレットのカメラ映像を、指定した秒数だけ遅らせて表示します。スポーツのフォーム確認や、ダンス・発表練習の振り返りに。録画や保存はしません。</p>
+    <button class="go" id="go">カメラを開始</button>
+    <p class="err" id="err"></p>
+    <p class="note">映像は端末のメモリ内だけで処理され、外部には送信されません。最大60秒まで遅らせられます。</p>
+    <div class="install" id="install" hidden>
+      <b>アプリとして使う</b>
+      <span id="installTxt">Safariの共有ボタン（□↑）→「ホーム画面に追加」で、全画面のアプリとして起動できます。一度開けばオフラインでも使えます。</span>
+      <button id="installBtn" hidden>インストール</button>
+    </div>
+  </div>
+</div>
+
+<style>
+.install{margin-top:22px;padding:14px 16px;border:1px solid var(--line);border-radius:12px;background:rgba(255,255,255,.05);display:flex;flex-direction:column;gap:6px;font-size:14px;color:var(--mute)}
+.install b{color:var(--ink);font-size:15px}
+.install button{align-self:flex-start;min-height:44px;padding:0 18px;border-radius:10px;border:1px solid var(--acc);background:transparent;color:var(--acc);font-weight:700}
+#update{position:fixed;left:50%;bottom:calc(20px + env(safe-area-inset-bottom));transform:translateX(-50%);z-index:20;display:flex;align-items:center;gap:12px;background:#1b2230;border:1px solid var(--acc);border-radius:12px;padding:10px 12px 10px 16px;box-shadow:0 10px 30px rgba(0,0,0,.5);font-size:15px;white-space:nowrap}
+#update button{min-height:40px;padding:0 14px;border:0;border-radius:8px;background:var(--acc);color:#111;font-weight:700}
+</style>
+<div id="update" hidden><span>新しいバージョンがあります</span><button id="updBtn">更新</button></div>
+
+<script>
+{
+const $=id=>document.getElementById(id);
+const video=$('live'),cv=$('stage'),ctx=cv.getContext('2d');
+const MAXD=60,KEY='delaycam.v1';
+const S=Object.assign({delay:5,facing:'user',mirror:true,pip:false,res:720},load());
+function load(){try{return JSON.parse(localStorage.getItem(KEY))||{}}catch(e){return{}}}
+function save(){try{localStorage.setItem(KEY,JSON.stringify(S))}catch(e){}}
+
+const hasCodec='VideoEncoder' in window&&'VideoDecoder' in window&&'VideoFrame' in window;
+let codecBroken=false,stream=null,running=false,paused=false,engine=null,building=false;
+let capW=0,capH=0,G=0,wasRunning=false,wl=null,pushes=0,fps=0,lastCT=-1;
+
+function draw(src,w,h){
+  if(cv.width!==w||cv.height!==h){cv.width=w;cv.height=h}
+  ctx.drawImage(src,0,0,w,h);
+}
+
+/* ---- 高効率モード: WebCodecsで圧縮してバッファ ---- */
+function CodecEngine(w,h){
+  const E={name:'',chunks:[],feed:0,decCfg:null,need:true,lastKey:-1e9,ok:false,dec:null,enc:null,bytes:0,useCanvas:(w%2||h%2)?true:false,tmp:null,failed:false};
+  E.init=async()=>{
+    const br=w*h>1e6?8e6:4e6;
+    for(const codec of ['avc1.640028','avc1.4d0028','avc1.42e028','avc1.42e01f','vp8']){
+      const cfg={codec,width:w,height:h,bitrate:br,framerate:30,latencyMode:'realtime'};
+      if(codec.startsWith('avc'))cfg.avc={format:'avc'};
+      try{
+        if(!(await VideoEncoder.isConfigSupported(cfg)).supported)continue;
+        if(!(await VideoDecoder.isConfigSupported({codec,codedWidth:w,codedHeight:h})).supported)continue;
+        E.enc=new VideoEncoder({output:onChunk,error:e=>{console.warn(e);E.failed=true}});
+        E.enc.configure(cfg);E.codec=codec;
+        E.name='高効率モード ('+(codec.startsWith('avc')?'H.264':'VP8')+')';E.ok=true;return true;
+      }catch(e){console.warn(e)}
+    }
+    return false;
+  };
+  function onChunk(chunk,meta){
+    if(meta&&meta.decoderConfig&&!E.decCfg)E.decCfg=Object.assign({codedWidth:w,codedHeight:h},meta.decoderConfig);
+    if(!E.decCfg&&!E.codec.startsWith('avc'))E.decCfg={codec:E.codec,codedWidth:w,codedHeight:h};
+    E.chunks.push({t:chunk.timestamp/1000,key:chunk.type==='key',c:chunk});E.bytes+=chunk.byteLength;
+  }
+  function canvasFrame(ts){
+    if(!E.tmp){E.tmp=document.createElement('canvas');E.tmp.width=w;E.tmp.height=h;E.tx=E.tmp.getContext('2d')}
+    E.tx.drawImage(video,0,0,w,h);return new VideoFrame(E.tmp,{timestamp:ts});
+  }
+  E.push=t=>{
+    if(!E.ok||!E.enc||E.enc.state!=='configured')return;
+    if(E.enc.encodeQueueSize>2)return;
+    const ts=Math.round(t*1000);let vf;
+    try{vf=E.useCanvas?canvasFrame(ts):new VideoFrame(video,{timestamp:ts})}
+    catch(e){if(E.useCanvas)return;E.useCanvas=true;try{vf=canvasFrame(ts)}catch(e2){return}}
+    const key=t-E.lastKey>=1000;if(key)E.lastKey=t;
+    try{E.enc.encode(vf,{keyFrame:key})}catch(e){E.failed=true}
+    vf.close();
+  };
+  function mkDec(){E.dec=new VideoDecoder({output:f=>{draw(f,f.displayWidth,f.displayHeight);f.close()},error:e=>{console.warn(e);E.need=true;E.dec=null}})}
+  E.render=target=>{
+    if(!E.chunks.length)return{wait:null};
+    if(E.need){
+      let k=-1;for(let i=E.chunks.length-1;i>=0;i--){const c=E.chunks[i];if(c.key&&c.t<=target){k=i;break}}
+      if(k<0)return{wait:E.chunks[0].t-target};
+      if(!E.decCfg)return{wait:0};
+      try{if(!E.dec||E.dec.state==='closed')mkDec();else E.dec.reset();E.dec.configure(E.decCfg)}catch(e){console.warn(e);E.dec=null;E.failed=true;return{}}
+      E.feed=k;E.need=false;
+    }
+    while(E.dec&&E.feed<E.chunks.length&&E.chunks[E.feed].t<=target){
+      if(E.dec.decodeQueueSize>40)break;
+      try{E.dec.decode(E.chunks[E.feed].c)}catch(e){E.need=true;break}
+      E.feed++;
+    }
+    if(!E.dec)E.need=true;
+    return{};
+  };
+  // 最大遅延ぶんを常に保持（遅延を伸ばしてもすぐ反映される）
+  E.trim=now=>{
+    const cut=now-MAXD*1000-1500;let k=-1;
+    for(let i=0;i<E.chunks.length;i++){const c=E.chunks[i];if(c.t>cut)break;if(c.key)k=i}
+    if(k>0){for(let i=0;i<k;i++)E.bytes-=E.chunks[i].c.byteLength;E.chunks.splice(0,k);E.feed-=k;if(E.feed<0){E.feed=0;E.need=true}}
+  };
+  E.span=()=>E.chunks.length?(E.chunks[E.chunks.length-1].t-E.chunks[0].t)/1000:0;
+  E.mb=()=>E.bytes/1048576;
+  E.reset=()=>{E.need=true};
+  E.close=()=>{try{E.enc&&E.enc.state!=='closed'&&E.enc.close()}catch(e){}try{E.dec&&E.dec.state!=='closed'&&E.dec.close()}catch(e){}E.chunks=[]};
+  return E;
+}
+
+/* ---- 互換モード: 縮小フレームをそのまま保持（古いiPad向け） ---- */
+function FrameEngine(vw,vh){
+  const sc=Math.min(1,640/Math.max(vw,vh)),w=Math.round(vw*sc),h=Math.round(vh*sc);
+  const maxN=Math.max(30,Math.floor(200e6/(w*h*4)));
+  const F={name:'互換モード ('+w+'×'+h+')',frames:[],pool:[],last:0,shown:null,ok:true};
+  F.push=t=>{
+    const iv=Math.max(1000/30,(S.delay*1000+500)/maxN);
+    if(t-F.last<iv-2)return;F.last=t;
+    let c=F.pool.pop();
+    if(!c){if(F.frames.length>=maxN)c=F.frames.shift().c;else{c=document.createElement('canvas');c.width=w;c.height=h;c._x=c.getContext('2d')}}
+    c._x.drawImage(video,0,0,w,h);F.frames.push({t,c});
+  };
+  F.render=target=>{
+    let b=-1;for(let i=F.frames.length-1;i>=0;i--){if(F.frames[i].t<=target){b=i;break}}
+    if(b<0)return{wait:F.frames.length?F.frames[0].t-target:null};
+    const f=F.frames[b];if(f!==F.shown){draw(f.c,w,h);F.shown=f}
+    while(b>0&&F.frames[0].t<target-500){F.pool.push(F.frames.shift().c);b--}
+    return{};
+  };
+  F.trim=()=>{};
+  F.span=()=>F.frames.length?(F.frames[F.frames.length-1].t-F.frames[0].t)/1000:0;
+  F.mb=()=>(F.frames.length+F.pool.length)*w*h*4/1048576;
+  F.reset=()=>{};
+  F.close=()=>{F.frames=[];F.pool=[]};
+  return F;
+}
+
+async function rebuild(){
+  building=true;
+  if(engine)engine.close();engine=null;
+  capW=video.videoWidth;capH=video.videoHeight;
+  let e=null;
+  if(hasCodec&&!codecBroken){e=CodecEngine(capW,capH);if(!(await e.init())){e.close();e=null}}
+  if(!e)e=FrameEngine(capW,capH);
+  engine=e;building=false;
+}
+
+/* ---- カメラ ---- */
+function onFrame(gen){
+  if(gen!==G||!running)return;
+  if(video.readyState>=2&&video.videoWidth){
+    if(!building){
+      if(video.videoWidth!==capW||video.videoHeight!==capH)rebuild();
+      else if(engine&&video.currentTime!==lastCT){lastCT=video.currentTime;engine.push(performance.now());pushes++}
+    }
+  }
+  if(video.requestVideoFrameCallback)video.requestVideoFrameCallback(()=>onFrame(gen));
+  else requestAnimationFrame(()=>onFrame(gen));
+}
+function stopCamera(){
+  running=false;
+  if(stream){stream.getTracks().forEach(t=>t.stop());stream=null}
+  if(engine){engine.close();engine=null}
+  capW=capH=0;
+}
+async function startCamera(){
+  const gen=++G;stopCamera();
+  const H=+S.res,W=Math.round(H*16/9);
+  try{
+    const s=await navigator.mediaDevices.getUserMedia({audio:false,video:{facingMode:{ideal:S.facing},width:{ideal:W},height:{ideal:H},frameRate:{ideal:30,max:30}}});
+    if(gen!==G){s.getTracks().forEach(t=>t.stop());return}
+    stream=s;video.srcObject=s;
+    try{await video.play()}catch(e){}
+    running=true;$('start').hidden=true;
+    onFrame(gen);wake();showCtl();
+  }catch(e){
+    console.warn(e);
+    const m=e&&e.name==='NotAllowedError'?'カメラの使用が許可されていません。\n設定アプリ → Safari → カメラ を「許可」にしてから再度お試しください。'
+      :e&&e.name==='NotFoundError'?'カメラが見つかりませんでした。'
+      :'カメラを開始できませんでした（'+(e&&e.name||e)+'）。';
+    showStart(m);
+  }
+}
+function showStart(msg){$('start').hidden=false;$('err').textContent=msg||'';$('go').textContent=msg?'もう一度試す':'カメラを開始'}
+
+async function wake(){try{if(navigator.wakeLock&&document.visibilityState==='visible')wl=await navigator.wakeLock.request('screen')}catch(e){}}
+document.addEventListener('visibilitychange',()=>{
+  if(document.hidden){if(running){wasRunning=true;stopCamera()}}
+  else if(wasRunning){wasRunning=false;startCamera()}
+});
+
+/* ---- 表示ループ ---- */
+function tick(){
+  requestAnimationFrame(tick);
+  if(!running||!engine)return;
+  if(engine.failed){codecBroken=true;rebuild();return}
+  const now=performance.now();
+  engine.trim(now);
+  if(paused){$('wait').hidden=true;return}
+  setWait(engine.render(now-S.delay*1000).wait);
+}
+function setWait(w){
+  if(w==null&&engine&&engine.span()>0){$('wait').hidden=true;return}
+  if(w==null||w>0){
+    const ms=w==null?S.delay*1000:w,tot=S.delay*1000;
+    $('wait').hidden=false;
+    $('wn').textContent='あと '+(ms/1000).toFixed(1)+' 秒';
+    $('wbar').style.width=Math.max(0,Math.min(100,100*(1-ms/tot)))+'%';
+  }else $('wait').hidden=true;
+}
+requestAnimationFrame(tick);
+setInterval(()=>{
+  fps=pushes*2;pushes=0;
+  $('stats').textContent=running&&engine
+    ?engine.name+' · カメラ '+capW+'×'+capH+' · '+fps+'fps · バッファ '+engine.span().toFixed(1)+'秒 / '+engine.mb().toFixed(0)+'MB'
+    :'停止中';
+},500);
+
+/* ---- 操作 ---- */
+const PRE=[1,2,3,5,10,15,20,30,60];
+$('presets').innerHTML=PRE.map(p=>'<button data-v="'+p+'">'+p+'秒</button>').join('');
+function setDelay(v){
+  S.delay=Math.max(.5,Math.min(MAXD,Math.round(v*2)/2));
+  $('slider').value=S.delay;$('dval').textContent=S.delay.toFixed(1);
+  for(const b of $('presets').children)b.classList.toggle('on',+b.dataset.v===S.delay);
+  if(engine)engine.reset();save();
+}
+function applyView(){
+  cv.classList.toggle('mirror',S.mirror);video.classList.toggle('mirror',S.mirror);
+  video.classList.toggle('pip',S.pip);$('pipLabel').hidden=!S.pip;
+  $('bMirror').setAttribute('aria-pressed',S.mirror);$('bPip').setAttribute('aria-pressed',S.pip);
+  $('selRes').value=String(S.res);
+}
+$('slider').addEventListener('input',e=>setDelay(+e.target.value));
+$('minus').onclick=()=>setDelay(S.delay-(S.delay>10?1:.5));
+$('plus').onclick=()=>setDelay(S.delay+(S.delay>=10?1:.5));
+$('presets').onclick=e=>{const b=e.target.closest('button');if(b)setDelay(+b.dataset.v)};
+$('bPause').onclick=()=>{
+  paused=!paused;$('bPause').setAttribute('aria-pressed',paused);
+  $('bPause').textContent=paused?'再開':'一時停止';$('pausedTag').hidden=!paused;
+  if(!paused&&engine)engine.reset();
+};
+$('bFlip').onclick=()=>{S.facing=S.facing==='user'?'environment':'user';S.mirror=S.facing==='user';applyView();save();startCamera()};
+$('bMirror').onclick=()=>{S.mirror=!S.mirror;applyView();save()};
+$('bPip').onclick=()=>{S.pip=!S.pip;applyView();save()};
+$('selRes').onchange=e=>{S.res=+e.target.value;save();startCamera()};
+const fsEl=document.documentElement;
+const fsReq=fsEl.requestFullscreen||fsEl.webkitRequestFullscreen;
+if(!fsReq)$('bFs').hidden=true;
+$('bFs').onclick=()=>{
+  try{
+    if(document.fullscreenElement||document.webkitFullscreenElement)(document.exitFullscreen||document.webkitExitFullscreen).call(document);
+    else{const p=fsReq.call(fsEl);if(p&&p.catch)p.catch(()=>{})}
+  }catch(e){}
+};
+$('go').onclick=()=>{
+  if(!window.isSecureContext||!navigator.mediaDevices||!navigator.mediaDevices.getUserMedia){
+    showStart('このページではカメラを使えません。\nhttps:// で始まるアドレスで開いてください（ファイルを直接開いた場合や http:// では動作しません）。');return;
+  }
+  startCamera();
+};
+
+/* 操作バーは6秒で自動的に隠れ、画面タップで再表示 */
+let hideT=0;
+function showCtl(){$('ctl').classList.remove('hide');clearTimeout(hideT);hideT=setTimeout(()=>{if(running)$('ctl').classList.add('hide')},6000)}
+cv.addEventListener('click',()=>{if($('ctl').classList.contains('hide'))showCtl();else $('ctl').classList.add('hide')});
+$('ctl').addEventListener('pointerdown',showCtl);
+$('ctl').addEventListener('input',showCtl);
+
+setDelay(S.delay);applyView();
+
+/* ---- PWA: Service Worker登録・更新通知・インストール案内 ---- */
+const standalone=window.matchMedia('(display-mode: fullscreen)').matches||window.matchMedia('(display-mode: standalone)').matches||navigator.standalone===true;
+if(!standalone)$('install').hidden=false;
+let deferred=null;
+window.addEventListener('beforeinstallprompt',e=>{ // Android/Chrome系のみ（iPadOSは手動追加）
+  e.preventDefault();deferred=e;$('installBtn').hidden=false;
+  $('installTxt').textContent='ホーム画面に追加すると、全画面のアプリとして起動できます。一度開けばオフラインでも使えます。';
+});
+$('installBtn').onclick=async()=>{if(!deferred)return;deferred.prompt();try{await deferred.userChoice}catch(e){}deferred=null;$('installBtn').hidden=true};
+window.addEventListener('appinstalled',()=>{$('install').hidden=true});
+
+if('serviceWorker' in navigator&&window.isSecureContext){
+  let reloading=false;
+  navigator.serviceWorker.addEventListener('controllerchange',()=>{if(reloading)return;reloading=true;location.reload()});
+  navigator.serviceWorker.register('sw.js').then(reg=>{
+    const offer=w=>{$('update').hidden=false;$('updBtn').onclick=()=>{$('updBtn').disabled=true;w.postMessage('skipWaiting')}};
+    if(reg.waiting&&navigator.serviceWorker.controller)offer(reg.waiting);
+    reg.addEventListener('updatefound',()=>{
+      const w=reg.installing;if(!w)return;
+      w.addEventListener('statechange',()=>{if(w.state==='installed'&&navigator.serviceWorker.controller)offer(w)});
+    });
+    document.addEventListener('visibilitychange',()=>{if(!document.hidden)reg.update().catch(()=>{})});
+  }).catch(e=>console.warn('SW登録失敗',e));
+}
+}
+</script>
+</body>
+</html>
