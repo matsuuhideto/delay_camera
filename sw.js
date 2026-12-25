@@ -1,11 +1,13 @@
 // 遅延カメラ Service Worker
 // 更新時は VERSION を上げる → 古いキャッシュは自動削除され、アプリ内に「更新があります」と表示される
-const VERSION = 'v1.1.0';
+const VERSION = 'v1.3.0';
 const CACHE = 'delaycam-' + VERSION;
 const ASSETS = [
   './',
   './index.html',
   './manifest.webmanifest',
+  './vendor/peerjs.min.js',
+  './vendor/mp4-muxer.js',
   './icons/icon-192.png',
   './icons/icon-512.png',
   './icons/maskable-512.png',
