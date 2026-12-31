@@ -1,66 +1,46 @@
-// 遅延カメラ Service Worker
-// 更新時は VERSION を上げる → 古いキャッシュは自動削除され、アプリ内に「更新があります」と表示される
-const VERSION = 'v1.3.0';
-const CACHE = 'delaycam-' + VERSION;
-const ASSETS = [
-  './',
-  './index.html',
-  './manifest.webmanifest',
-  './vendor/peerjs.min.js',
-  './vendor/mp4-muxer.js',
-  './icons/icon-192.png',
-  './icons/icon-512.png',
-  './icons/maskable-512.png',
-  './icons/apple-touch-icon.png'
-];
+/* 遅延カメラ - Service Worker
+   VERSION の末尾とファイルの一覧は、build-pwa-delay.sh が自動で入れる（手で変えない） */
+const VERSION = 'delaycam-app-acb3c581';
+const SHELL = ['./', './index.html', './manifest.webmanifest', './i18n.js?v=acb3c581', './vendor/peerjs.min.js?v=acb3c581', './vendor/mp4-muxer.js?v=acb3c581', './icons/apple-touch-icon.png', './icons/icon-192.png', './icons/icon-512.png', './icons/maskable-512.png'];
+const load = c => c.addAll(SHELL.map(u => new Request(u, { cache: 'reload' })));
 
-self.addEventListener('install', e => {
-  e.waitUntil(caches.open(CACHE).then(c => c.addAll(ASSETS)));
+// 1組の全ファイルがそろったときだけ、新しい版として待機する。撮影中に切りかえないよう、画面から合図が来るまで待つ
+self.addEventListener('install', e => { e.waitUntil(caches.open(VERSION).then(load)); });
+self.addEventListener('message', e => {
+  if (e.data === 'skipWaiting') self.skipWaiting();
+  else if (e.data === 'version' && e.ports[0]) e.ports[0].postMessage(VERSION);
 });
 
-// 遅延カメラは2つ（delay_camera と delay_camera_remote_camera）あり、保存分の名前の付け方が同じ。
-// 相手の分を消さないよう、古い版のうち、このアプリのURLの分だけを消す
+// 同じドメイン（github.io）のほかのアプリの保存分は消さない。
+// 以前の版（delaycam-v…）は、公開を終えたもう1つの遅延カメラと名前が同じなので、このアプリのURLの分だけを消す
 const cleanup = async () => {
   for (const k of await caches.keys()) {
-    if (!k.startsWith('delaycam-') || k === CACHE) continue;
-    const c = await caches.open(k);
-    const reqs = await c.keys();
+    if (!k.startsWith('delaycam-') || k === VERSION) continue;
+    const c = await caches.open(k), reqs = await c.keys();
     const own = reqs.filter(r => r.url.startsWith(self.registration.scope));
     if (own.length === reqs.length) await caches.delete(k);
     else await Promise.all(own.map(r => c.delete(r)));
   }
 };
-
-self.addEventListener('activate', e => {
-  e.waitUntil(
-    cleanup().then(() => self.clients.claim())
-  );
-});
-
-self.addEventListener('message', e => {
-  if (e.data === 'skipWaiting') self.skipWaiting();
-});
+self.addEventListener('activate', e => { e.waitUntil(cleanup().then(() => self.clients.claim())); });
 
 // 保存分が消えていたら（ほかのアプリの古い版が消すことがある）、つながったときに1組まるごと取り直す
 const heal = async () => {
-  const c = await caches.open(CACHE);
-  const hits = await Promise.all(ASSETS.map(u => c.match(u)));
-  if (!hits.every(Boolean)) await c.addAll(ASSETS.map(u => new Request(u, { cache: 'reload' })));
+  const c = await caches.open(VERSION);
+  const hits = await Promise.all(SHELL.map(u => c.match(u)));
+  if (!hits.every(Boolean)) await load(c);
 };
-
+const saved = req => caches.open(VERSION).then(c => c.match(req));
 self.addEventListener('fetch', e => {
   const req = e.request;
-  if (req.method !== 'GET' || new URL(req.url).origin !== location.origin) return;
-
-  // ページ本体：ネット優先（最新版を取得）、オフライン時はキャッシュ
+  if (req.method !== 'GET' || new URL(req.url).origin !== self.location.origin) return;
+  // 画面本体：ネット優先（GitHub Pages の10分間の一時保存は使わず、最新版を確かめる）、つながらなければ保存済みの1組を使う
   if (req.mode === 'navigate') {
-    const net = fetch(req)
-      .then(res => { const copy = res.clone(); caches.open(CACHE).then(c => c.put('./index.html', copy)); return res; });
+    const net = fetch(req, { cache: 'no-cache' });
     e.waitUntil(net.then(heal).catch(() => {}));
-    e.respondWith(net.catch(() => caches.match('./index.html')));
+    e.respondWith(net.catch(() => saved('./index.html').then(r => r || Response.error())));
     return;
   }
-
-  // アイコン等：キャッシュ優先
-  e.respondWith(caches.match(req).then(hit => hit || fetch(req)));
+  // 部品：保存済み優先。ファイル名に版（?v=）が付くので、新旧は混ざらない
+  e.respondWith(saved(req).then(hit => hit || fetch(req)));
 });
