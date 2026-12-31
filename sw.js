@@ -1,7 +1,7 @@
 /* 遅延カメラ - Service Worker
    VERSION の末尾とファイルの一覧は、build-pwa-delay.sh が自動で入れる（手で変えない） */
-const VERSION = 'delaycam-app-acb3c581';
-const SHELL = ['./', './index.html', './manifest.webmanifest', './i18n.js?v=acb3c581', './vendor/peerjs.min.js?v=acb3c581', './vendor/mp4-muxer.js?v=acb3c581', './icons/apple-touch-icon.png', './icons/icon-192.png', './icons/icon-512.png', './icons/maskable-512.png'];
+const VERSION = 'delaycam-app-4c2942bc';
+const SHELL = ['./', './index.html', './manifest.webmanifest', './i18n.js?v=4c2942bc', './vendor/peerjs.min.js?v=4c2942bc', './vendor/mp4-muxer.js?v=4c2942bc', './icons/apple-touch-icon.png', './icons/icon-192.png', './icons/icon-512.png', './icons/maskable-512.png'];
 const load = c => c.addAll(SHELL.map(u => new Request(u, { cache: 'reload' })));
 
 // 1組の全ファイルがそろったときだけ、新しい版として待機する。撮影中に切りかえないよう、画面から合図が来るまで待つ

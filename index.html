@@ -9,7 +9,7 @@
 <meta name="apple-mobile-web-app-title" content="遅延カメラ">
 <meta name="theme-color" content="#000000">
 <title>遅延カメラ</title>
-<meta name="build" content="acb3c581">
+<meta name="build" content="4c2942bc">
 <meta name="description" content="タブレットのカメラ映像を指定秒数だけ遅らせて表示します。iPhoneをカメラ、iPadを表示側にした2台構成、スロー・コマ送り・書き込みができるリプレイにも対応。">
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="icon" type="image/png" sizes="192x192" href="icons/icon-192.png">
@@ -309,9 +309,9 @@ button:focus-visible,select:focus-visible,input:focus-visible{outline:3px solid 
 </div>
 <div id="toast" hidden></div>
 
-<script src="i18n.js?v=acb3c581"></script>
-<script src="vendor/peerjs.min.js?v=acb3c581"></script>
-<script src="vendor/mp4-muxer.js?v=acb3c581"></script>
+<script src="i18n.js?v=4c2942bc"></script>
+<script src="vendor/peerjs.min.js?v=4c2942bc"></script>
+<script src="vendor/mp4-muxer.js?v=4c2942bc"></script>
 <script>
 // 同梱ライブラリが無い環境（claude.ai上の保管用コピーなど）では、同じ版をCDNから読み込む
 if(!window.Peer)document.write('<script src="https://cdn.jsdelivr.net/npm/peerjs@1.5.4/dist/peerjs.min.js"><\/script>');
@@ -321,12 +321,14 @@ if(!window.Mp4Muxer)document.write('<script src="https://cdn.jsdelivr.net/npm/mp
 {
 const $=id=>document.getElementById(id);
 const video=$('live'),cv=$('stage'),ctx=cv.getContext('2d');
-const APP_VERSION='1.6.0',MAXD=60,CLIPMAX=30,KEY='delaycam.v1',PFX='zation-delaycam-v1-';
+const APP_VERSION='1.6.1',MAXD=60,CLIPMAX=30,KEY='delaycam.v1',PFX='zation-delaycam-v1-';
 const S=Object.assign({delay:5,facing:'user',mirror:true,pip:false,res:720,mode:'',rxCode:'',txCode:'',peerServer:''},load());
 {const ok=(k,a,d)=>{if(!a.includes(S[k]))S[k]=d};S.delay=+S.delay||5;S.res=+S.res;ok('res',[720,1080],720);ok('facing',['user','environment'],'user');
  for(const k of['rxCode','txCode'])if(!/^\d{6}$/.test(S[k]))S[k]=''} // 壊れた設定は初期値に戻す
 function load(){try{return JSON.parse(localStorage.getItem(KEY))||{}}catch(e){return{}}}
-function save(){try{localStorage.setItem(KEY,JSON.stringify(S))}catch(e){}}
+// 変えた項目だけを書く（同じ端末の別の画面で変えた設定を、古い値に戻さないように）
+let savedS=JSON.parse(JSON.stringify(S));
+function save(){const o=load();for(const k in S)if(!(k in o)||S[k]!==savedS[k])o[k]=S[k];try{localStorage.setItem(KEY,JSON.stringify(o));savedS=JSON.parse(JSON.stringify(S))}catch(e){}}
 /* ---- 多言語化：画面の文言はすべて i18n.js の辞書から取る（文言をここに直接書かない） ---- */
 const DICT=window.I18N||{languages:{ja:'JA'},fallback:'ja',ja:{}}; // 辞書が読めないときの最低限
 // 開始画面で選んだ言語。選んでいなければ、端末の言語に関係なく日本語
